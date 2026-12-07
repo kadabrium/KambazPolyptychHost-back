@@ -1,0 +1,10 @@
+{
+  "name": "kambaz-polyptych-backend",
+  "private": true,
+  "workspaces": ["host", "polyptych", "contracts"],
+  "scripts": {
+    "dev": "npm run dev --workspace=host",
+    "start": "npm run start --workspace=host",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

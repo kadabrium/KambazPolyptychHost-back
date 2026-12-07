@@ -1,5 +1,5 @@
 import "dotenv/config";
-import express, {type Express} from "express";
+import express, {type Express, type Request} from "express";
 import Hello from "./Hello";
 import Lab5 from "./Lab5/index";
 import cors from "cors";
@@ -11,6 +11,7 @@ import session from "express-session";
 import AssignmentRoutes from "./Kambaz/Assignments/routes";
 import EnrollmentRoutes from "./Kambaz/Enrollments/routes";
 import MongoTodoListRoute from "./Lab6/MongoTodoList/route";
+import { createDatabase, PolyptychRouter, type PolyptychHostAuth } from 'polyptych_backend';
 
 const app: Express = express();
 
@@ -57,4 +58,33 @@ CourseRoutes(app);
 ModuleRoutes(app);
 AssignmentRoutes(app);
 EnrollmentRoutes(app);
-app.listen(process.env.PORT || 4000);
+
+// Share the Atlas connection while keeping Polyptych's existing collections in
+// their own database. No second connection string or login system is needed.
+const polyptychDatabase = createDatabase(mongoose.connection.useDb(
+  process.env.POLYPTYCH_DATABASE_NAME || 'polyptych', { useCache: true },
+));
+await polyptychDatabase.ensureIndexes();
+
+type HostUser = { _id: string; role?: string };
+function sessionUser(req: Request): HostUser | undefined {
+  return (req.session as typeof req.session & { currentUser?: HostUser }).currentUser;
+}
+const polyptychAuth: PolyptychHostAuth = {
+  getUserId: (req) => sessionUser(req)?._id ?? null,
+  // Initial host demo policy; page-specific publishing rules stay in the host.
+  canPublishPreset: (req, _pageId) => ['FACULTY', 'ADMIN'].includes(sessionUser(req)?.role ?? ''),
+};
+const runnerUrl = process.env.RUNNER_URL;
+const runnerSecret = process.env.RUNNER_SECRET;
+if (runnerUrl && !runnerSecret) throw new Error('RUNNER_URL is set but RUNNER_SECRET is not');
+app.use('/api/polyptych', PolyptychRouter({
+  database: polyptychDatabase,
+  auth: polyptychAuth,
+  runner: runnerUrl ? { url: runnerUrl, secret: runnerSecret! } : undefined,
+}));
+
+const PORT = Number(process.env.PORT || 4000);
+app.listen(PORT, () => {
+  console.log(`Kambaz host API: http://localhost:${PORT}`);
+});

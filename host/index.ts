@@ -52,29 +52,43 @@ app.use(express.json());
 Hello(app);
 Lab5(app);
 MongoTodoListRoute(app);
-// paths declared in routes become accessible after registering here 
 UserRoutes(app);
 CourseRoutes(app);
 ModuleRoutes(app);
 AssignmentRoutes(app);
 EnrollmentRoutes(app);
 
-// Share the Atlas connection while keeping Polyptych's existing collections in
-// their own database. No second connection string or login system is needed.
-const polyptychDatabase = createDatabase(mongoose.connection.useDb(
-  process.env.POLYPTYCH_DATABASE_NAME || 'polyptych', { useCache: true },
-));
+// ------- ^ existing host site machinery -------
+
+// ------ Polyptych plugin -------
+
+//  ----- Database: full url set in env -----
+// (if hosted in a parallel directory to the main host db, using just 
+// the subdir name is possible)
+const polyptychDbUri = process.env.POLYPTYCH_DATABASE_CONNECTION_STRING;
+const polyptychDbConnection = polyptychDbUri? 
+  await mongoose.createConnection(polyptychDbUri).asPromise()
+  : mongoose.connection.useDb(process.env.POLYPTYCH_DATABASE_NAME || 'polyptych', { useCache: true });
+const polyptychDatabase = createDatabase(polyptychDbConnection);
 await polyptychDatabase.ensureIndexes();
 
+// ----- User role classes -----
+// Publisher/Admin (edit code and preset), End user (personal code only). 
+// Router below dynamically checks user type when deciding
+// to display admin mode or end user mode for a workspace.
 type HostUser = { _id: string; role?: string };
-function sessionUser(req: Request): HostUser | undefined {
+function sessionUser(req: Request): HostUser|undefined {
   return (req.session as typeof req.session & { currentUser?: HostUser }).currentUser;
 }
 const polyptychAuth: PolyptychHostAuth = {
   getUserId: (req) => sessionUser(req)?._id ?? null,
-  // Initial host demo policy; page-specific publishing rules stay in the host.
   canPublishPreset: (req, _pageId) => ['FACULTY', 'ADMIN'].includes(sessionUser(req)?.role ?? ''),
 };
+
+// ------ Router ------
+// Contains Polyptych subdb url, runner url and user model.
+// Frontend implicitly imports ApiClient to call the router 
+// without being coupled to existing paths on host.
 const runnerUrl = process.env.RUNNER_URL;
 const runnerSecret = process.env.RUNNER_SECRET;
 if (runnerUrl && !runnerSecret) throw new Error('RUNNER_URL is set but RUNNER_SECRET is not');
@@ -83,6 +97,7 @@ app.use('/api/polyptych', PolyptychRouter({
   auth: polyptychAuth,
   runner: runnerUrl ? { url: runnerUrl, secret: runnerSecret! } : undefined,
 }));
+
 
 const PORT = Number(process.env.PORT || 4000);
 app.listen(PORT, () => {

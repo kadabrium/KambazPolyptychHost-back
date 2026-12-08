@@ -1,11 +1,11 @@
 import express, {type Router, type Request, type Response} from "express";
-import {API_URLS, type PageAccessData, type PagePresetData, type RunRequest, type RunEvent, type RunAccepted} from "polyptych_contracts";
-import type { PolyptychDatabase } from '../database';
+import {API_URLS, type PageAccessData, type PagePresetData, type RunRequest, type RunEvent, type RunAccepted, UserFilesData, PageWorkspaceData, SaveUserFilesRequest} from "polyptych_contracts";
+import { UserFilesDao, type PolyptychDatabase, type UserFilesRecord } from '../database';
 import { acceptRun, deleteJob, type RunnerConfig } from "./BackendToRunnerClient";
 import { hasRun, openRun, publish, subscribe } from "./RunHub";
 
 export interface PolyptychHostAuth {
-  getUserId: (req: Request) => string|null|Promise<string | null>;
+  getUserId: (req: Request) => string|null| Promise<string|null>;
   canPublishPreset: (req: Request, pageId: string) => boolean|Promise<boolean>;
 }
 
@@ -28,7 +28,7 @@ export default function PolyptychRouter({ runner, database, auth, editorAssetsDi
   // ----- Run requests -----
 
   // accept a run request, return runId and send run task to BackendToRunnerClient 
-  // async into background without awaiting here. Async generated event stream is 
+  // async into background without awaiting here. Async yielded event stream is 
   // forwarded to RunHub with pumpRun and later read on subscribe when the getRunOutputSSE 
   // req arrives from the frontend
   function routePostRunReq(req: Request, res: Response) {
@@ -93,21 +93,20 @@ export default function PolyptychRouter({ runner, database, auth, editorAssetsDi
   // ----- Workspace and files -----
   async function routeGetPageAccessMode(req: Request, res: Response) {
     const userId = auth ? await auth.getUserId(req) : null;
-    const data: PageAccessData = {
-      userId,
-      canPublishPreset: userId !== null 
-        && !!auth
-        && await auth.canPublishPreset(req, String(req.params.pageId)),
-    };
+    const canPublishPreset = userId !== null && !!auth
+      && await auth.canPublishPreset(req, String(req.params.pageId));
+
+    const data: PageAccessData = { userId, canPublishPreset };
     res.set('Cache-Control', 'no-store').json(data);
   }
   router.get(API_URLS.pageAccess(':pageId'), routeGetPageAccessMode);
 
+  // preset file
   async function routeGetPagePreset(req: Request, res: Response) {
     const id = String(req.params.pageId);
     const preset = await database.presets.get(id);
     if (!preset) { res.status(404).json({ error: 'PRESET_NOT_FOUND' }); return; }
-    // Return the public DTO, without Mongo document metadata.
+
     const data: PagePresetData = {
       pageId: preset.pageId,
       snapshot: preset.snapshot,
@@ -119,27 +118,51 @@ export default function PolyptychRouter({ runner, database, auth, editorAssetsDi
   }
   router.get(API_URLS.pagePreset(':pageId'), routeGetPagePreset);
 
+  function routePostNewPreset(req: Request, res: Response) {
+    const preset = req.body as PagePresetData;
+  
+  } 
+  router.post(API_URLS.pagePreset(':pageId'), routePostNewPreset);
 
-  function routePutWsFiles(req: Request, res: Response) {
+  function routePatchPreset(req: Request, res: Response) {
   
   } 
-  router.put("/projects/:id", routePutWsFiles);
-  
-  function routeGetWsFiles(req: Request, res: Response) {
-  
+  router.patch(API_URLS.pagePreset(':pageId'), routePatchPreset);
+
+  // user ws file
+  async function routeGetUserWsFiles(req: Request, res: Response) {
+    const page = String(req.params.pageId);
+    const user = auth ? await auth.getUserId(req) : null;
+    if (!user) { res.status(404).json({ error: 'USER_NOT_FOUND' }); return; }
+    const userFiles: PageWorkspaceData|null = await database.userFiles.getWorkspace(page, user);
+    if (!userFiles) { res.status(404).json({ error: 'FILES_NOT_FOUND' }); return; }
+    res.json(userFiles);
   } 
-  router.get("/projects/:id", routeGetWsFiles);
-  
-  function routePostNewWs(req: Request, res: Response) {
-  
+  router.get(API_URLS.pageUserFiles(':pageId'), routeGetUserWsFiles);
+
+
+  async function routePutUserWsFiles(req: Request, res: Response) {
+    const page = String(req.params.pageId);
+    const files = req.body as SaveUserFilesRequest;
+    const user = auth ? await auth.getUserId(req) : null;
+    if (!user) { res.status(404).json({ error: 'USER_NOT_FOUND' }); return; }
+    try {
+      await database.userFiles.save(page, user, files);
+      res.sendStatus(200);
+    }
+    catch (e) {
+      res.status(500).json({ error: 'SAVE_ERROR' });
+    }
+
   } 
-  router.post("/projects/", routePostNewWs);
+  router.put(API_URLS.pageUserFiles(':pageId'), routePutUserWsFiles);
+
+  
   
   // ----- environment, lang and libs -----
   
-  // ----- runner -----
   
-  // ----- user session -----
+
   
 
   return router;

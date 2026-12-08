@@ -76,6 +76,7 @@ await polyptychDatabase.ensureIndexes();
 // Publisher/Admin (edit code and preset), End user (personal code only). 
 // Router below dynamically checks user type when deciding
 // to display admin mode or end user mode for a workspace.
+// for KambazAltas, id is sent as req.session.currentUser._id through axiosWithCreds
 type HostUser = { _id: string; role?: string };
 function sessionUser(req: Request): HostUser|undefined {
   return (req.session as typeof req.session & { currentUser?: HostUser }).currentUser;
